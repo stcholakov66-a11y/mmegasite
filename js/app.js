@@ -24,7 +24,8 @@
     GA_ID: "mmega_ga_measurement_id_v2",
     ADMIN_SESSION: "mmega_admin_session_email",
     ADMIN_AUTH_HASH: "mmega_admin_pbkdf2_v2",
-    ADMIN_LOCKOUT: "mmega_admin_lockout_v1"
+    ADMIN_LOCKOUT: "mmega_admin_lockout_v1",
+    ADMIN_DOWNLOADS: "mmega_admin_downloads_v1"
   };
 
   // Purge any legacy plaintext password key from localStorage immediately
@@ -38,6 +39,10 @@
     activeFilter: "all",
     searchQuery: "",
     editingProjectId: null,
+    downloads: [],
+    downloadFilter: "all",
+    downloadSearch: "",
+    editingDownloadId: null,
     adminEmail: sessionStorage.getItem(STORAGE_KEYS.ADMIN_SESSION) || "",
     gaId: localStorage.getItem(STORAGE_KEYS.GA_ID) || DEFAULT_GA_ID,
     a11y: {
@@ -289,6 +294,13 @@
     if (footerAdminBtn) {
       footerAdminBtn.hidden = true;
     }
+    if (authorized) {
+      loadDownloads();
+    } else {
+      state.downloads = [];
+      const dlGrid = document.getElementById("downloadsGrid");
+      if (dlGrid) dlGrid.innerHTML = "";
+    }
     renderProjects();
   }
 
@@ -405,6 +417,7 @@
     state.adminEmail = "";
     sessionStorage.removeItem(STORAGE_KEYS.ADMIN_SESSION);
     closeProjectModal();
+    closeDownloadModal();
     const dataModal = document.getElementById("dataSettingsModal");
     if (dataModal) dataModal.hidden = true;
     syncAdminVisibility();
@@ -449,6 +462,9 @@
     });
 
     renderProjects();
+    if (isAuthorizedAdmin()) {
+      renderDownloads();
+    }
   }
 
   /* ==========================================================================
@@ -879,6 +895,314 @@
   }
 
   /* ==========================================================================
+     6.5. PRIVATE ADMIN DOWNLOADS VAULT (Google Drive / OneDrive Links Only)
+     ========================================================================== */
+  function isSafeHttpUrl(urlStr) {
+    try {
+      const parsed = new URL(String(urlStr || "").trim());
+      return parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function getDownloadProvider(urlStr) {
+    const host = extractHostname(urlStr).toLowerCase();
+    if (host.includes("drive.google.com") || host.includes("docs.google.com")) return "Google Drive";
+    if (host.includes("1drv.ms") || host.includes("onedrive.live.com") || host.includes("sharepoint.com")) return "OneDrive";
+    if (host.includes("dropbox.com")) return "Dropbox";
+    if (host.includes("github.com") || host.includes("githubusercontent.com")) return "GitHub";
+    if (host.includes("ninjaone.com") || host.includes("ninjarmm.com")) return "NinjaOne";
+    if (host.includes("withsecure.com") || host.includes("f-secure.com")) return "WithSecure";
+    return host || "URL";
+  }
+
+  function getDownloadCategoryLabel(cat) {
+    if (cat === "monitoring") return t("dlFilterMonitoring");
+    if (cat === "security") return t("dlFilterSecurity");
+    if (cat === "scripts") return t("dlFilterScripts");
+    if (cat === "docs") return t("dlFilterDocs");
+    return cat || t("dlFilterAll");
+  }
+
+  function loadDownloads() {
+    if (!isAuthorizedAdmin()) {
+      state.downloads = [];
+      return;
+    }
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.ADMIN_DOWNLOADS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          state.downloads = parsed;
+          renderDownloads();
+          return;
+        }
+      }
+    } catch (e) {
+      console.warn("Could not read admin downloads:", e);
+    }
+    state.downloads = [];
+    renderDownloads();
+  }
+
+  function saveDownloadsToStorage() {
+    if (!isAuthorizedAdmin()) return;
+    localStorage.setItem(STORAGE_KEYS.ADMIN_DOWNLOADS, JSON.stringify(state.downloads));
+  }
+
+  function getFilteredDownloads() {
+    const query = state.downloadSearch.trim().toLowerCase();
+    return state.downloads.filter((item) => {
+      const matchesCat = state.downloadFilter === "all" || item.category === state.downloadFilter;
+      if (!matchesCat) return false;
+      if (!query) return true;
+      return (
+        (item.title || "").toLowerCase().includes(query) ||
+        (item.description || "").toLowerCase().includes(query) ||
+        (item.version || "").toLowerCase().includes(query) ||
+        (item.url || "").toLowerCase().includes(query) ||
+        (item.checksum || "").toLowerCase().includes(query)
+      );
+    });
+  }
+
+  function renderDownloads() {
+    const grid = document.getElementById("downloadsGrid");
+    if (!grid) return;
+    if (!isAuthorizedAdmin()) {
+      grid.innerHTML = "";
+      return;
+    }
+
+    const items = getFilteredDownloads();
+    if (items.length === 0) {
+      grid.innerHTML = `
+        <div class="empty-state" style="grid-column: 1 / -1;">
+          <h3>${escapeHtml(t("dlEmptyTitle"))}</h3>
+          <p>${escapeHtml(t("dlEmptySub"))}</p>
+        </div>
+      `;
+      return;
+    }
+
+    grid.innerHTML = items
+      .map((item) => {
+        const safeUrl = isSafeHttpUrl(item.url) ? item.url : "#";
+        const provider = getDownloadProvider(safeUrl);
+        const catLabel = getDownloadCategoryLabel(item.category);
+        return `
+          <article class="download-card">
+            <div>
+              <div class="download-card-top">
+                <div class="download-badges">
+                  <span class="download-cat-badge">${escapeHtml(catLabel)}</span>
+                  <span class="download-provider-badge">${escapeHtml(provider)}</span>
+                </div>
+                ${item.version ? `<span class="download-version-tag">${escapeHtml(item.version)}</span>` : ""}
+              </div>
+              <h3 class="download-card-title" style="margin-top:10px;">${escapeHtml(item.title)}</h3>
+              ${item.description ? `<p class="download-card-desc" style="margin-top:6px;">${escapeHtml(item.description)}</p>` : ""}
+              ${item.checksum ? `<div class="download-checksum" style="margin-top:10px;">SHA-256: ${escapeHtml(item.checksum)}</div>` : ""}
+            </div>
+            <div class="download-card-actions">
+              <div class="download-primary-actions">
+                <a
+                  href="${escapeHtml(safeUrl)}"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn btn-primary btn-sm"
+                  data-track-download="${escapeHtml(item.id)}"
+                >
+                  ${escapeHtml(t("dlBtnOpen"))} ↗
+                </a>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  data-copy-download="${escapeHtml(item.id)}"
+                >
+                  ${escapeHtml(t("dlBtnCopy"))}
+                </button>
+              </div>
+              <div class="download-manage-actions">
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  data-edit-download="${escapeHtml(item.id)}"
+                >
+                  ${escapeHtml(t("editProject"))}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-danger btn-sm"
+                  data-delete-download="${escapeHtml(item.id)}"
+                >
+                  ${escapeHtml(t("deleteProject"))}
+                </button>
+              </div>
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  function openDownloadModal(downloadId = null) {
+    if (!isAuthorizedAdmin()) {
+      openAdminLoginModal();
+      return;
+    }
+    const modal = document.getElementById("downloadModal");
+    const titleEl = document.getElementById("downloadModalTitle");
+    const form = document.getElementById("downloadForm");
+    if (!modal || !form) return;
+
+    state.editingDownloadId = downloadId;
+    form.reset();
+
+    if (downloadId) {
+      const existing = state.downloads.find((d) => d.id === downloadId);
+      if (existing) {
+        if (titleEl) titleEl.textContent = t("dlModalEditTitle");
+        document.getElementById("dlTitleInput").value = existing.title || "";
+        document.getElementById("dlUrlInput").value = existing.url || "";
+        document.getElementById("dlCategoryInput").value = existing.category || "monitoring";
+        document.getElementById("dlVersionInput").value = existing.version || "";
+        document.getElementById("dlDescInput").value = existing.description || "";
+        document.getElementById("dlChecksumInput").value = existing.checksum || "";
+      }
+    } else {
+      if (titleEl) titleEl.textContent = t("dlModalAddTitle");
+    }
+
+    modal.hidden = false;
+    const titleInput = document.getElementById("dlTitleInput");
+    if (titleInput) titleInput.focus();
+  }
+
+  function closeDownloadModal() {
+    const modal = document.getElementById("downloadModal");
+    if (modal) modal.hidden = true;
+    state.editingDownloadId = null;
+  }
+
+  function handleSaveDownload(e) {
+    e.preventDefault();
+    if (!isAuthorizedAdmin()) return;
+
+    const title = document.getElementById("dlTitleInput").value.trim();
+    const url = document.getElementById("dlUrlInput").value.trim();
+    const category = document.getElementById("dlCategoryInput").value || "monitoring";
+    const version = document.getElementById("dlVersionInput").value.trim();
+    const description = document.getElementById("dlDescInput").value.trim();
+    const checksum = document.getElementById("dlChecksumInput").value.trim();
+
+    if (!title || !isSafeHttpUrl(url)) {
+      showToast(t("toastDownloadInvalidUrl"));
+      return;
+    }
+
+    if (state.editingDownloadId) {
+      const idx = state.downloads.findIndex((d) => d.id === state.editingDownloadId);
+      if (idx !== -1) {
+        state.downloads[idx] = Object.assign({}, state.downloads[idx], {
+          title,
+          url,
+          category,
+          version,
+          description,
+          checksum,
+          updatedAt: new Date().toISOString()
+        });
+      }
+    } else {
+      state.downloads.unshift({
+        id: "dl-" + Date.now(),
+        title,
+        url,
+        category,
+        version,
+        description,
+        checksum,
+        createdAt: new Date().toISOString()
+      });
+    }
+
+    saveDownloadsToStorage();
+    renderDownloads();
+    closeDownloadModal();
+    showToast(t("toastDownloadSaved"));
+    trackEvent("admin_download_saved", { category });
+  }
+
+  function handleDeleteDownload(downloadId) {
+    if (!isAuthorizedAdmin()) return;
+    const idx = state.downloads.findIndex((d) => d.id === downloadId);
+    if (idx === -1) return;
+    state.downloads.splice(idx, 1);
+    saveDownloadsToStorage();
+    renderDownloads();
+    showToast(t("toastDownloadDeleted"));
+    trackEvent("admin_download_deleted");
+  }
+
+  function copyDownloadUrl(downloadId) {
+    if (!isAuthorizedAdmin()) return;
+    const item = state.downloads.find((d) => d.id === downloadId);
+    if (!item || !item.url) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(item.url).then(() => {
+        showToast(t("toastDownloadCopied"));
+      });
+    } else {
+      const tmp = document.createElement("textarea");
+      tmp.value = item.url;
+      document.body.appendChild(tmp);
+      tmp.select();
+      document.execCommand("copy");
+      tmp.remove();
+      showToast(t("toastDownloadCopied"));
+    }
+  }
+
+  function exportDownloadsJson() {
+    if (!isAuthorizedAdmin()) return;
+    const jsonString = JSON.stringify(state.downloads, null, 2);
+    const blob = new Blob([jsonString], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "mmega-admin-downloads.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    trackEvent("admin_downloads_exported", { count: state.downloads.length });
+  }
+
+  function importDownloadsJson(file) {
+    if (!isAuthorizedAdmin() || !file) return;
+    const reader = new FileReader();
+    reader.onload = function (evt) {
+      try {
+        const parsed = JSON.parse(evt.target.result);
+        if (Array.isArray(parsed)) {
+          const valid = parsed.filter((d) => d && typeof d.title === "string" && isSafeHttpUrl(d.url));
+          state.downloads = valid;
+          saveDownloadsToStorage();
+          renderDownloads();
+          showToast(t("toastDownloadsImported"));
+          trackEvent("admin_downloads_imported", { count: valid.length });
+        }
+      } catch (err) {
+        alert("Невалиден JSON файл / Invalid JSON file.");
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  /* ==========================================================================
      7. TOAST NOTIFICATIONS (ARIA-LIVE)
      ========================================================================== */
   function showToast(message) {
@@ -1033,6 +1357,91 @@
     document.querySelectorAll("[data-open-add-project]").forEach((btn) => {
       btn.addEventListener("click", () => openProjectModal(null));
     });
+
+    // Private Admin Downloads Vault Triggers & Events
+    document.querySelectorAll("[data-scroll-downloads]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!isAuthorizedAdmin()) return;
+        const sec = document.getElementById("adminDownloadsSection");
+        if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+
+    document.querySelectorAll("[data-open-add-download]").forEach((btn) => {
+      btn.addEventListener("click", () => openDownloadModal(null));
+    });
+
+    document.querySelectorAll("[data-close-download-modal]").forEach((btn) => {
+      btn.addEventListener("click", closeDownloadModal);
+    });
+
+    const downloadForm = document.getElementById("downloadForm");
+    if (downloadForm) {
+      downloadForm.addEventListener("submit", handleSaveDownload);
+    }
+
+    const downloadSearchInput = document.getElementById("downloadSearchInput");
+    if (downloadSearchInput) {
+      downloadSearchInput.addEventListener("input", (e) => {
+        state.downloadSearch = e.target.value;
+        renderDownloads();
+      });
+    }
+
+    document.querySelectorAll("[data-dl-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-dl-filter]").forEach((b) => {
+          b.classList.remove("active");
+          b.setAttribute("aria-selected", "false");
+        });
+        btn.classList.add("active");
+        btn.setAttribute("aria-selected", "true");
+        state.downloadFilter = btn.getAttribute("data-dl-filter") || "all";
+        renderDownloads();
+      });
+    });
+
+    const downloadsGrid = document.getElementById("downloadsGrid");
+    if (downloadsGrid) {
+      downloadsGrid.addEventListener("click", (e) => {
+        const copyBtn = e.target.closest("[data-copy-download]");
+        if (copyBtn) {
+          copyDownloadUrl(copyBtn.getAttribute("data-copy-download"));
+          return;
+        }
+        const editBtn = e.target.closest("[data-edit-download]");
+        if (editBtn) {
+          openDownloadModal(editBtn.getAttribute("data-edit-download"));
+          return;
+        }
+        const deleteBtn = e.target.closest("[data-delete-download]");
+        if (deleteBtn) {
+          handleDeleteDownload(deleteBtn.getAttribute("data-delete-download"));
+          return;
+        }
+        const dlLink = e.target.closest("[data-track-download]");
+        if (dlLink) {
+          trackEvent("admin_download_opened", { download_id: dlLink.getAttribute("data-track-download") });
+        }
+      });
+    }
+
+    const btnExportDownloads = document.getElementById("btnExportDownloads");
+    if (btnExportDownloads) {
+      btnExportDownloads.addEventListener("click", exportDownloadsJson);
+    }
+
+    const downloadsFileInput = document.getElementById("downloadsFileInput");
+    const btnImportDownloads = document.getElementById("btnImportDownloads");
+    if (btnImportDownloads && downloadsFileInput) {
+      btnImportDownloads.addEventListener("click", () => downloadsFileInput.click());
+      downloadsFileInput.addEventListener("change", (e) => {
+        if (e.target.files && e.target.files[0]) {
+          importDownloadsJson(e.target.files[0]);
+          e.target.value = "";
+        }
+      });
+    }
 
     // Project Card Delegated Actions
     const projectsGrid = document.getElementById("projectsGrid");
@@ -1214,6 +1623,7 @@
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         closeProjectModal();
+        closeDownloadModal();
         closeAdminLoginModal();
         if (dataModal) dataModal.hidden = true;
         if (legalModal) legalModal.hidden = true;

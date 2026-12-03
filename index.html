@@ -159,6 +159,12 @@
         <span data-i18n="adminLoggedInAs">Администраторски режим: stoyan@mmega.net</span>
       </div>
       <div class="admin-bar-actions">
+        <button type="button" class="btn-admin-bar" data-scroll-downloads data-i18n="btnAdminDownloads">
+          Файлове (Admin)
+        </button>
+        <button type="button" class="btn-admin-bar" data-open-add-download data-i18n="btnAddDownload">
+          + Добави файл
+        </button>
         <button type="button" class="btn-admin-bar" data-open-add-project data-i18n="btnAddProject">
           + Добави проект
         </button>
@@ -294,6 +300,78 @@
        MAIN CONTENT
        ======================================================================== -->
   <main id="main-content">
+    <!-- 0. PRIVATE ADMIN DOWNLOADS VAULT (Hidden from public, visible ONLY for stoyan@mmega.net) -->
+    <section id="adminDownloadsSection" class="section admin-downloads-section" aria-labelledby="adminDownloadsHeading" data-admin-only hidden>
+      <div class="container">
+        <div class="admin-downloads-header">
+          <div>
+            <div class="section-badge admin-vault-badge">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+              </svg>
+              <span data-i18n="dlBadge">ЛИЧЕН АДМИН ТРЕЗОР • STOYAN@MMEGA.NET</span>
+            </div>
+            <h2 id="adminDownloadsHeading" class="section-title" data-i18n="dlTitle">
+              Файлове за мониторинг и администрация
+            </h2>
+            <p class="section-subtitle" data-i18n="dlSubtitle">
+              Частен списък с директни линкове към ваши файлове в Google Drive, OneDrive или вътрешни хранилища. Списъкът се пази локално в браузъра и никога не се публикува в GitHub.
+            </p>
+          </div>
+          <div class="admin-downloads-top-actions">
+            <button type="button" class="btn btn-primary" data-open-add-download data-i18n="btnAddDownload">
+              + Добави файл
+            </button>
+            <button type="button" id="btnExportDownloads" class="btn btn-secondary" data-i18n="dlExportBtn">
+              Експорт JSON
+            </button>
+            <button type="button" id="btnImportDownloads" class="btn btn-secondary" data-i18n="dlImportBtn">
+              Импорт JSON
+            </button>
+            <input type="file" id="downloadsFileInput" accept=".json,application/json" hidden />
+          </div>
+        </div>
+
+        <div class="projects-toolbar">
+          <div class="search-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <label for="downloadSearchInput" class="sr-only">Търсене на файлове</label>
+            <input
+              type="search"
+              id="downloadSearchInput"
+              class="search-input"
+              placeholder="Търсене по име, версия или описание..."
+              data-i18n-placeholder="dlSearchPlaceholder"
+            />
+          </div>
+
+          <div class="filter-tabs" role="tablist" aria-label="Категории файлове">
+            <button type="button" class="filter-btn active" role="tab" aria-selected="true" data-dl-filter="all" data-i18n="dlFilterAll">
+              Всички
+            </button>
+            <button type="button" class="filter-btn" role="tab" aria-selected="false" data-dl-filter="monitoring" data-i18n="dlFilterMonitoring">
+              Мониторинг
+            </button>
+            <button type="button" class="filter-btn" role="tab" aria-selected="false" data-dl-filter="security" data-i18n="dlFilterSecurity">
+              Киберсигурност
+            </button>
+            <button type="button" class="filter-btn" role="tab" aria-selected="false" data-dl-filter="scripts" data-i18n="dlFilterScripts">
+              Скриптове &amp; Инструменти
+            </button>
+            <button type="button" class="filter-btn" role="tab" aria-selected="false" data-dl-filter="docs" data-i18n="dlFilterDocs">
+              Конфигурации &amp; Документи
+            </button>
+          </div>
+        </div>
+
+        <div id="downloadsGrid" class="downloads-grid" aria-live="polite"></div>
+      </div>
+    </section>
+
     <!-- 1. HERO SECTION -->
     <section class="hero-section" aria-labelledby="heroHeading">
       <div class="hero-bg-glow" aria-hidden="true"></div>
@@ -1345,6 +1423,96 @@
       <div class="modal-footer">
         <button type="button" class="btn btn-ghost" data-close-data-modal>Затвори</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL 3: ADD / EDIT PRIVATE ADMIN DOWNLOAD LINK (stoyan@mmega.net ONLY)
+       ======================================================================== -->
+  <div
+    id="downloadModal"
+    class="modal-backdrop"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="downloadModalTitle"
+    hidden
+  >
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2 id="downloadModalTitle" class="modal-title" data-i18n="dlModalAddTitle">Добавяне на файл / линк</h2>
+        <button type="button" class="modal-close-btn" data-close-download-modal aria-label="Затвори">✕</button>
+      </div>
+
+      <form id="downloadForm">
+        <div class="form-group">
+          <label for="dlTitleInput" class="form-label" data-i18n="dlFieldTitle">Име на файла / инструмента *</label>
+          <input
+            type="text"
+            id="dlTitleInput"
+            class="form-control"
+            required
+            placeholder="напр. NinjaOne Agent Installer (Windows x64)"
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="dlUrlInput" class="form-label" data-i18n="dlFieldUrl">Линк за сваляне (Google Drive / OneDrive / URL) *</label>
+          <input
+            type="url"
+            id="dlUrlInput"
+            class="form-control"
+            required
+            placeholder="https://drive.google.com/file/d/... или https://1drv.ms/..."
+          />
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="dlCategoryInput" class="form-label" data-i18n="dlFieldCategory">Категория *</label>
+            <select id="dlCategoryInput" class="form-control">
+              <option value="monitoring" data-i18n="dlFilterMonitoring">Мониторинг</option>
+              <option value="security" data-i18n="dlFilterSecurity">Киберсигурност</option>
+              <option value="scripts" data-i18n="dlFilterScripts">Скриптове &amp; Инструменти</option>
+              <option value="docs" data-i18n="dlFilterDocs">Конфигурации &amp; Документи</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="dlVersionInput" class="form-label" data-i18n="dlFieldVersion">Версия / Платформа (по избор)</label>
+            <input
+              type="text"
+              id="dlVersionInput"
+              class="form-control"
+              placeholder="напр. v5.8 • Windows / Linux"
+            />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="dlDescInput" class="form-label" data-i18n="dlFieldDesc">Описание / Инструкции (по избор)</label>
+          <textarea
+            id="dlDescInput"
+            class="form-control"
+            placeholder="Параметри за тиха инсталация, предназначение, бележки..."
+          ></textarea>
+        </div>
+
+        <div class="form-group">
+          <label for="dlChecksumInput" class="form-label" data-i18n="dlFieldChecksum">SHA-256 контролна сума (по избор)</label>
+          <input
+            type="text"
+            id="dlChecksumInput"
+            class="form-control"
+            style="font-family:var(--font-mono); font-size:0.85rem;"
+            placeholder="по избор за проверка на целостта..."
+          />
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-download-modal data-i18n="btnCancel">Отказ</button>
+          <button type="submit" class="btn btn-primary" data-i18n="dlBtnSave">Запази файла</button>
+        </div>
+      </form>
     </div>
   </div>
 
